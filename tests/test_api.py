@@ -1,10 +1,10 @@
 """Tests for the prediction-serving API.
 
 Business logic (get_matchup_prediction, get_slate_predictions) is tested
-directly against tmp_path fixtures, same as every other module. The
-FastAPI routes are tested through TestClient with that same business
-logic monkeypatched out, so route-wiring tests (status codes, response
-shape) don't depend on real trained-model data being present on disk.
+directly against tmp_path fixtures, same as every other module. One
+integration test sends /predict through the real feature code and a model
+trained on those fixtures. The other route tests monkeypatch the business
+logic out to isolate route wiring (status codes, response shape).
 """
 
 from pathlib import Path
@@ -225,6 +225,28 @@ def test_get_slate_predictions_returns_one_per_game(
     assert len(predictions) == 1
     assert predictions[0].home_team_name == "Los Angeles Lakers"
     assert predictions[0].feature_source == "historical"
+
+
+# --- HTTP to model (integration: nothing monkeypatched but the data root) --
+
+
+def test_predict_endpoint_runs_features_and_model_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_serving_fixtures(tmp_path)
+    monkeypatch.setattr(api_module, "PROJECT_ROOT", tmp_path)
+
+    response = TestClient(app).get(
+        "/predict",
+        params={"home_team_id": TEAM_A, "away_team_id": TEAM_B, "game_date": "2025-10-30"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["season"] == "2025-26"
+    assert body["feature_source"] == "computed"
+    assert 0.0 < body["home_win_probability"] < 1.0
+    assert body["model_pick"] == ("HOME" if body["home_win_probability"] >= 0.5 else "AWAY")
 
 
 # --- HTTP routes (TestClient, business logic monkeypatched) ---------------
